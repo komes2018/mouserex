@@ -1,6 +1,7 @@
 import ast
 import os
 import re
+import subprocess
 import sys
 import tempfile
 from types import SimpleNamespace
@@ -342,24 +343,35 @@ class TrayBatteryLocaleAndQmlTests(unittest.TestCase):
 @unittest.skipIf(not tb._QT_AVAILABLE, "PySide6 not installed in test environment")
 class TrayBatteryQtRenderingTests(unittest.TestCase):
     def test_render_all_styles_and_levels(self):
-        from PySide6.QtGui import QGuiApplication
-
-        if QGuiApplication.instance() is None:
-            QGuiApplication([])
-
-        renderer = tb.TrayBatteryIconRenderer()
-        for style in tb.TRAY_BATTERY_STYLES:
-            for level in (0, 15, 85, 100):
-                for charging in (False, True):
-                    settings = tb.TrayBatterySettings(style=style)
-                    pm = tb.render_tray_battery_pixmap(
-                        level, charging, True, "dark", settings, size=32
-                    )
-                    self.assertFalse(pm.isNull())
-                    self.assertEqual(pm.width(), 32)
-                    self.assertEqual(pm.height(), 32)
-                    icon = renderer.get_icon(level, charging, True, "dark", settings)
-                    self.assertFalse(icon.isNull())
+        script = (
+            "from PySide6.QtGui import QGuiApplication\n"
+            "from ui import tray_battery as tb\n"
+            "app = QGuiApplication.instance() or QGuiApplication([])\n"
+            "renderer = tb.TrayBatteryIconRenderer()\n"
+            "for style in tb.TRAY_BATTERY_STYLES:\n"
+            "    for level in (0, 15, 85, 100):\n"
+            "        for charging in (False, True):\n"
+            "            settings = tb.TrayBatterySettings(style=style)\n"
+            "            pm = tb.render_tray_battery_pixmap(level, charging, True, 'dark', settings, size=32)\n"
+            "            assert not pm.isNull(), f'null pixmap for {style} {level} {charging}'\n"
+            "            assert pm.width() == 32 and pm.height() == 32\n"
+            "            icon = renderer.get_icon(level, charging, True, 'dark', settings)\n"
+            "            assert not icon.isNull(), f'null icon for {style} {level} {charging}'\n"
+        )
+        env = {**os.environ, "QT_QPA_PLATFORM": "offscreen"}
+        proc = subprocess.run(
+            [sys.executable, "-c", script],
+            cwd=REPO_ROOT,
+            env=env,
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        self.assertEqual(
+            proc.returncode,
+            0,
+            f"Offscreen Qt rendering subprocess failed:\nSTDOUT:\n{proc.stdout}\nSTDERR:\n{proc.stderr}",
+        )
 
 
 if __name__ == "__main__":
