@@ -640,6 +640,67 @@ class EngineReplayPhaseOneTests(unittest.TestCase):
         engine.hook._hid_gesture.read_battery.assert_called_once_with()
         engine.hook._hid_gesture.read_smart_shift.assert_called_once_with()
 
+    def test_battery_poll_reads_battery_when_tray_battery_visible_while_hidden(self):
+        engine = self._make_engine()
+        engine.set_tray_battery_visible(True)
+        seen = []
+        engine.set_battery_callback(lambda lvl, chg: seen.append((lvl, chg)))
+        stop_event = Mock()
+        stop_event.is_set.return_value = False
+        stop_event.wait.return_value = True
+        engine.hook._hid_gesture = SimpleNamespace(
+            connected_device=SimpleNamespace(name="MX Master 3S"),
+            smart_shift_supported=True,
+            read_battery=Mock(return_value=(75, False)),
+            read_smart_shift=Mock(return_value={
+                "mode": "ratchet",
+                "enabled": False,
+                "threshold": 25,
+            }),
+        )
+
+        with patch("core.engine._system_idle_seconds", return_value=5.0):
+            engine._battery_poll_loop(stop_event)
+
+        engine.hook._hid_gesture.read_battery.assert_called_once_with()
+        engine.hook._hid_gesture.read_smart_shift.assert_not_called()
+        self.assertEqual(seen, [(75, False)])
+
+    def test_battery_poll_skips_battery_when_tray_battery_visible_but_system_idle(self):
+        engine = self._make_engine()
+        engine.set_tray_battery_visible(True)
+        stop_event = Mock()
+        stop_event.is_set.return_value = False
+        stop_event.wait.return_value = True
+        engine.hook._hid_gesture = SimpleNamespace(
+            connected_device=SimpleNamespace(name="MX Master 3S"),
+            smart_shift_supported=True,
+            read_battery=Mock(return_value=(75, False)),
+            read_smart_shift=Mock(return_value=None),
+        )
+
+        with patch("core.engine._system_idle_seconds", return_value=120.0):
+            engine._battery_poll_loop(stop_event)
+
+        engine.hook._hid_gesture.read_battery.assert_not_called()
+        engine.hook._hid_gesture.read_smart_shift.assert_not_called()
+
+    def test_request_battery_refresh_invokes_callback(self):
+        engine = self._make_engine()
+        seen = []
+        engine.set_battery_callback(lambda lvl, chg: seen.append((lvl, chg)))
+        engine.hook._hid_gesture = SimpleNamespace(
+            connected_device=SimpleNamespace(name="MX Master 3S"),
+            read_battery=Mock(return_value=(82, True)),
+        )
+
+        with patch("core.engine.threading.Thread", _ImmediateThread):
+            started = engine.request_battery_refresh()
+
+        self.assertTrue(started)
+        engine.hook._hid_gesture.read_battery.assert_called_once_with()
+        self.assertEqual(seen, [(82, True)])
+
 
 class WheelInvertConnectThreadingTests(unittest.TestCase):
     """The native wheel-invert write blocks until the HID listener thread

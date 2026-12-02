@@ -349,6 +349,51 @@ class ConfigMigrationTests(unittest.TestCase):
             current["profiles"]["default"]["mappings"],
         )
 
+    def test_tray_battery_defaults_and_sanitization(self):
+        defaults = config.DEFAULT_CONFIG["settings"]
+        self.assertTrue(defaults["tray_battery_enabled"])
+        self.assertEqual(defaults["tray_battery_style"], "number")
+        self.assertEqual(defaults["tray_battery_color_mode"], "system")
+        self.assertEqual(defaults["tray_battery_font"], "Arial")
+        self.assertEqual(defaults["tray_battery_custom_color"], "")
+        self.assertEqual(defaults["tray_battery_ring_bg_color"], "")
+        self.assertEqual(defaults["tray_battery_low_threshold"], 15)
+        self.assertTrue(defaults["tray_battery_low_notify"])
+        self.assertTrue(defaults["tray_battery_show_charging"])
+        self.assertEqual(defaults["tray_battery_custom_dir"], "")
+
+        with tempfile.TemporaryDirectory() as temp_dir:
+            config_file = Path(temp_dir) / "config.json"
+            config_file.write_text(
+                json.dumps(
+                    {
+                        "version": 11,
+                        "active_profile": "default",
+                        "profiles": {"default": {"label": "Default", "apps": [], "mappings": {}}},
+                        "settings": {
+                            "tray_battery_enabled": "bad",
+                            "tray_battery_style": "bogus",
+                            "tray_battery_color_mode": 42,
+                            "tray_battery_low_threshold": 999,
+                            "tray_battery_font": 123,
+                        },
+                    }
+                ),
+                encoding="utf-8",
+            )
+            with (
+                patch.object(config, "CONFIG_DIR", temp_dir),
+                patch.object(config, "CONFIG_FILE", str(config_file)),
+            ):
+                loaded = config.load_config()
+
+        s = loaded["settings"]
+        self.assertTrue(s["tray_battery_enabled"])
+        self.assertEqual(s["tray_battery_style"], "number")
+        self.assertEqual(s["tray_battery_color_mode"], "system")
+        self.assertEqual(s["tray_battery_low_threshold"], 50)
+        self.assertEqual(s["tray_battery_font"], "Arial")
+
     def test_action_haptic_enabled_returns_false_when_missing(self):
         cfg = {"settings": {"action_haptic": ["cycle_dpi"]}}
         self.assertTrue(config.action_haptic_enabled(cfg, "cycle_dpi"))

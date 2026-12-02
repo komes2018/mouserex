@@ -34,6 +34,7 @@ HSCROLL_ACTION_COOLDOWN_S = 0.35
 HSCROLL_VOLUME_COOLDOWN_S = 0.06
 _VOLUME_ACTIONS = {"volume_up", "volume_down"}
 BACKGROUND_BATTERY_POLL_INTERVAL_S = 1800
+TRAY_BATTERY_POLL_INTERVAL_S = 600
 BACKGROUND_SMART_SHIFT_POLL_INTERVAL_S = 300
 BACKGROUND_HID_POLL_IDLE_GRACE_S = 60.0
 BACKGROUND_HID_POLL_EVENT_FUZZ_S = 2.0
@@ -110,6 +111,9 @@ class Engine:
         self._battery_poll_thread = None          # track the poller thread
         self._last_background_hid_poll_at = None
         self._frontend_visible = False
+        self._tray_battery_visible = False
+        self._battery_refresh_lock = threading.Lock()
+        self._battery_refresh_inflight = False
         self._last_connection_state = bool(self._hid_runtime_state().input_ready)
         self._wheel_divert_change_cb = None
         self._wheel_divert_active_local = False
@@ -1337,9 +1341,7 @@ class Engine:
         if hid_features_ready and hid_features_changed:
             self._request_saved_settings_replay()
 
-    def _background_hid_poll_allowed(self, now):
-        if not self._frontend_visible:
-            return False
+    def _system_activity_allows_hid_poll(self, now):
         idle_seconds = _system_idle_seconds()
         if idle_seconds is None:
             return True
@@ -1358,11 +1360,58 @@ class Engine:
             seconds_since_poll - BACKGROUND_HID_POLL_EVENT_FUZZ_S
         )
 
+    def _background_hid_poll_allowed(self, now):
+        if not self._frontend_visible:
+            return False
+        return self._system_activity_allows_hid_poll(now)
+
+    def _background_battery_poll_allowed(self, now):
+        if not (self._frontend_visible or self._tray_battery_visible):
+            return False
+        return self._system_activity_allows_hid_poll(now)
+
     def _record_background_hid_poll(self, now):
         self._last_background_hid_poll_at = now
 
     def set_frontend_visible(self, visible):
         self._frontend_visible = bool(visible)
+
+    def set_tray_battery_visible(self, visible):
+        new_val = bool(visible)
+        was_visible = self._tray_battery_visible
+        self._tray_battery_visible = new_val
+        if new_val and not was_visible and self.device_connected:
+            self.request_battery_refresh()
+
+    def request_battery_refresh(self):
+        """Trigger an asynchronous single-flight battery read on the connected mouse."""
+        hg = getattr(self.hook, "_hid_gesture", None)
+        if not hg or getattr(hg, "connected_device", None) is None:
+            return False
+        with self._battery_refresh_lock:
+            if self._battery_refresh_inflight:
+                return False
+            self._battery_refresh_inflight = True
+
+        def _worker():
+            try:
+                result = hg.read_battery()
+                if result is not None and self._battery_read_cb:
+                    level, charging = result
+                    try:
+                        self._battery_read_cb(level, charging)
+                    except Exception:
+                        pass
+            finally:
+                with self._battery_refresh_lock:
+                    self._battery_refresh_inflight = False
+
+        threading.Thread(
+            target=_worker,
+            daemon=True,
+            name="BatteryRefresh",
+        ).start()
+        return True
 
     def _battery_poll_loop(self, stop_event):
         """Read battery and smart shift mode periodically until disconnected."""
@@ -1376,9 +1425,14 @@ class Engine:
             now = time.time()
             hg = self.hook._hid_gesture
             if hg and hg.connected_device is not None:
+                battery_interval = (
+                    TRAY_BATTERY_POLL_INTERVAL_S
+                    if self._tray_battery_visible
+                    else _battery_poll_interval
+                )
                 if (
-                    now - _last_battery >= _battery_poll_interval
-                    and self._background_hid_poll_allowed(now)
+                    now - _last_battery >= battery_interval
+                    and self._background_battery_poll_allowed(now)
                 ):
                     _last_battery = now
                     self._record_background_hid_poll(now)

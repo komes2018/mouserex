@@ -47,7 +47,7 @@ os.environ["QT_QUICK_CONTROLS_MATERIAL_ACCENT"] = "#00d4aa"
 
 _t1 = _time.perf_counter()
 from PySide6.QtWidgets import QApplication, QSystemTrayIcon, QMenu, QFileIconProvider, QMessageBox
-from PySide6.QtGui import QAction, QColor, QGuiApplication, QIcon, QPainter, QPixmap, QWindow
+from PySide6.QtGui import QAction, QActionGroup, QColor, QGuiApplication, QIcon, QPainter, QPixmap, QWindow
 from PySide6.QtCore import QObject, Property, QCoreApplication, QRectF, Qt, QUrl, Signal, QFileInfo, QEvent, QTimer
 from PySide6.QtQml import QQmlApplicationEngine
 from PySide6.QtQuick import QQuickImageProvider
@@ -62,7 +62,7 @@ os.environ.setdefault("QML2_IMPORT_PATH", os.path.join(_pyside_dir, "qml"))
 os.environ.setdefault("QT_PLUGIN_PATH", os.path.join(_pyside_dir, "plugins"))
 
 _t3 = _time.perf_counter()
-from core.config import load_config, save_config
+from core.config import CONFIG_DIR, load_config, save_config
 from core.engine import Engine
 from core.hid_gesture import set_backend_preference as set_hid_backend_preference
 from core.accessibility import is_process_trusted
@@ -70,6 +70,16 @@ from core.startup import linux_runtime_icon_path, sync_linux_icon_theme
 from core.version import APP_BUILD_MODE, APP_COMMIT_DISPLAY, APP_VERSION
 from ui.backend import Backend
 from ui.locale_manager import LocaleManager
+from ui.tray_battery import (
+    LowBatteryTracker,
+    TRAY_BATTERY_COLOR_MODES,
+    TRAY_BATTERY_STYLES,
+    TrayBatteryIconRenderer,
+    TrayBatterySettings,
+    WindowsTaskbarThemeWatcher,
+    format_tray_tooltip,
+    get_windows_taskbar_theme,
+)
 _t4 = _time.perf_counter()
 
 def _print_startup_times():
@@ -393,6 +403,42 @@ _MACOS_STATUS_ITEM_PARAMS = None
 # before it. A rapid show/hide transition must not let an old delayed callback
 # tear down a newer, working status item.
 _MACOS_STATUS_ITEM_REINSTALL_GENERATION = 0
+_MACOS_STATUS_ITEM_STATE = None
+
+
+def _apply_native_macos_status_item_state(status_item, appkit) -> None:
+    """Re-apply cached image/tooltip to a mounted macOS NSStatusItem."""
+    state = _MACOS_STATUS_ITEM_STATE
+    if status_item is None or appkit is None or state is None:
+        return
+    pixmap, tooltip, is_template = state
+    try:
+        button = status_item.button()
+        if button is None:
+            return
+        if tooltip:
+            button.setToolTip_(tooltip)
+        if pixmap is not None and not pixmap.isNull():
+            icon_bytes = _qpixmap_to_png_bytes(pixmap)
+            ns_image = appkit.NSImage.alloc().initWithData_(icon_bytes)
+            if ns_image is not None and ns_image.isValid() is not False:
+                ns_image.setTemplate_(bool(is_template))
+                ns_image.setSize_(appkit.NSMakeSize(22, 22))
+                button.setImage_(ns_image)
+    except Exception as exc:
+        print(f"[Mouser] Failed to update macOS status item: {exc}")
+
+
+def _update_native_macos_status_item(pixmap, tooltip: str, is_template: bool = True) -> None:
+    """Update the native macOS menu-bar status item icon and tooltip."""
+    global _MACOS_STATUS_ITEM_STATE
+    _MACOS_STATUS_ITEM_STATE = (pixmap, tooltip, bool(is_template))
+    if sys.platform != "darwin" or _MACOS_NATIVE_STATUS_ITEM is None:
+        return
+    appkit = _macos_appkit()
+    if appkit is None:
+        return
+    _apply_native_macos_status_item_state(_MACOS_NATIVE_STATUS_ITEM, appkit)
 _MACOS_QUIT_FILTER = None
 _MACOS_SYSTEM_QUIT_REASONS = {
     "quia",  # kAEQuitAll
@@ -881,6 +927,7 @@ def _install_native_macos_status_item(qmenu, on_left_click):
     # If initial setup falls back to QSystemTrayIcon, leaving this unset keeps
     # a later activation-policy change from creating a second icon beside it.
     _MACOS_STATUS_ITEM_PARAMS = (qmenu, on_left_click)
+    _apply_native_macos_status_item_state(status_item, appkit)
     return status_item
 
 
@@ -902,6 +949,10 @@ def _qpixmap_to_png_bytes(pixmap):
     pixmap.save(buf, "PNG")
     buf.close()
     return bytes(buf.data())
+
+
+class _TaskbarThemeBridge(QObject):
+    themeChanged = Signal(str)
 
 
 class UiState(QObject):
@@ -1321,10 +1372,85 @@ def main():
     _schedule_engine_start(engine, accessibility_granted=accessibility_granted)
 
     # ── System Tray ────────────────────────────────────────────
-    tray = QSystemTrayIcon(_tray_icon(), app)
+    engine.set_tray_battery_visible(backend.trayBatteryEnabled)
+    default_tray_icon = _tray_icon()
+    tray_renderer = TrayBatteryIconRenderer(CONFIG_DIR)
+    low_battery_tracker = LowBatteryTracker()
+    current_taskbar_theme = {"value": get_windows_taskbar_theme()}
+    theme_bridge = _TaskbarThemeBridge(app)
+    theme_watcher = WindowsTaskbarThemeWatcher(
+        on_theme_changed=theme_bridge.themeChanged.emit
+    )
+
+    tray = QSystemTrayIcon(default_tray_icon, app)
     tray.setToolTip("Mouser")
 
     tray_menu = QMenu()
+
+    battery_status_action = QAction(locale_mgr.tr("tray.no_mouse"), tray_menu)
+    battery_status_action.setEnabled(False)
+    tray_menu.addAction(battery_status_action)
+
+    refresh_battery_action = QAction(locale_mgr.tr("tray.refresh_battery"), tray_menu)
+    refresh_battery_action.triggered.connect(backend.refreshBattery)
+    tray_menu.addAction(refresh_battery_action)
+
+    battery_menu = tray_menu.addMenu(locale_mgr.tr("tray.battery_menu"))
+
+    battery_enabled_action = QAction(locale_mgr.tr("tray.battery_enabled"), battery_menu)
+    battery_enabled_action.setCheckable(True)
+    battery_enabled_action.triggered.connect(
+        lambda checked: backend.setTrayBatteryEnabled(bool(checked))
+    )
+    battery_menu.addAction(battery_enabled_action)
+    battery_menu.addSeparator()
+
+    _style_label_keys = {
+        "number": "tray.style_number",
+        "ring": "tray.style_ring",
+        "battery_horizontal": "tray.style_battery_horizontal",
+        "battery_vertical": "tray.style_battery_vertical",
+        "custom": "tray.style_custom",
+    }
+    style_action_group = QActionGroup(battery_menu)
+    style_action_group.setExclusive(True)
+    style_actions = {}
+    for style_key in TRAY_BATTERY_STYLES:
+        act = QAction(locale_mgr.tr(_style_label_keys[style_key]), battery_menu)
+        act.setCheckable(True)
+        act.triggered.connect(lambda checked, s=style_key: backend.setTrayBatteryStyle(s) if checked else None)
+        style_action_group.addAction(act)
+        battery_menu.addAction(act)
+        style_actions[style_key] = act
+
+    battery_menu.addSeparator()
+
+    _color_label_keys = {
+        "system": "tray.color_system",
+        "status": "tray.color_status",
+        "custom": "tray.color_custom",
+    }
+    color_action_group = QActionGroup(battery_menu)
+    color_action_group.setExclusive(True)
+    color_actions = {}
+    for mode_key in TRAY_BATTERY_COLOR_MODES:
+        act = QAction(locale_mgr.tr(_color_label_keys[mode_key]), battery_menu)
+        act.setCheckable(True)
+        act.triggered.connect(lambda checked, m=mode_key: backend.setTrayBatteryColorMode(m) if checked else None)
+        color_action_group.addAction(act)
+        battery_menu.addAction(act)
+        color_actions[mode_key] = act
+
+    battery_menu.addSeparator()
+
+    low_notify_action = QAction(locale_mgr.tr("tray.low_battery_notify"), battery_menu)
+    low_notify_action.setCheckable(True)
+    low_notify_action.triggered.connect(
+        lambda checked: backend.setTrayBatteryLowNotify(bool(checked))
+    )
+    battery_menu.addAction(low_notify_action)
+
+    tray_menu.addSeparator()
 
     open_action = QAction(locale_mgr.tr("tray.open_settings"), tray_menu)
     open_action.triggered.connect(show_main_window)
@@ -1377,6 +1503,7 @@ def main():
     def quit_app():
         if _MACOS_QUIT_FILTER is not None:
             _MACOS_QUIT_FILTER.allow_quit()
+        theme_watcher.stop()
         engine.stop()
         tray.hide()
         app.quit()
@@ -1384,8 +1511,119 @@ def main():
     quit_action.triggered.connect(quit_app)
     tray_menu.addAction(quit_action)
 
+    def _sync_tray_battery_menu():
+        battery_enabled_action.setChecked(bool(backend.trayBatteryEnabled))
+        low_notify_action.setChecked(bool(backend.trayBatteryLowNotify))
+        style_act = style_actions.get(backend.trayBatteryStyle)
+        if style_act is not None:
+            style_act.setChecked(True)
+        color_act = color_actions.get(backend.trayBatteryColorMode)
+        if color_act is not None:
+            color_act.setChecked(True)
+
+    def _refresh_tray_battery():
+        cfg_settings = TrayBatterySettings.from_settings(
+            {
+                "tray_battery_enabled": backend.trayBatteryEnabled,
+                "tray_battery_style": backend.trayBatteryStyle,
+                "tray_battery_color_mode": backend.trayBatteryColorMode,
+                "tray_battery_font": backend.trayBatteryFont,
+                "tray_battery_custom_color": backend.trayBatteryCustomColor,
+                "tray_battery_ring_bg_color": backend.trayBatteryRingBgColor,
+                "tray_battery_low_threshold": backend.trayBatteryLowThreshold,
+                "tray_battery_low_notify": backend.trayBatteryLowNotify,
+                "tray_battery_show_charging": backend.trayBatteryShowCharging,
+                "tray_battery_custom_dir": backend.trayBatteryCustomDir,
+            }
+        )
+        engine.set_tray_battery_visible(cfg_settings.enabled)
+        _sync_tray_battery_menu()
+
+        connected = bool(backend.mouseConnected)
+        level = int(backend.batteryLevel)
+        charging = bool(backend.batteryCharging)
+        device_name = backend.deviceDisplayName
+        device_key = backend.connectedDeviceKey
+        tooltip = format_tray_tooltip(
+            device_name=device_name,
+            connected=connected,
+            level=level,
+            charging=charging,
+            charging_label=locale_mgr.tr("tray.charging"),
+            disconnected_label=locale_mgr.tr("tray.disconnected"),
+        )
+        tray.setToolTip(tooltip)
+
+        if connected and 0 <= level <= 100:
+            charging_suffix = f" ({locale_mgr.tr('tray.charging')})" if charging else ""
+            battery_status_action.setText(f"{device_name}: {level}%{charging_suffix}")
+        elif connected:
+            battery_status_action.setText(
+                f"{device_name}: {locale_mgr.tr('tray.battery_unknown')}"
+            )
+        else:
+            battery_status_action.setText(locale_mgr.tr("tray.no_mouse"))
+
+        refresh_battery_action.setEnabled(connected)
+
+        if connected and 0 <= level <= 100:
+            if low_battery_tracker.evaluate(
+                level=level,
+                charging=charging,
+                threshold=cfg_settings.low_threshold,
+                enabled=cfg_settings.low_notify,
+                device_key=device_key or device_name,
+            ):
+                tray.showMessage(
+                    "Mouser",
+                    locale_mgr.tr("tray.low_battery_notice").format(
+                        device=device_name,
+                        level=level,
+                    ),
+                    QSystemTrayIcon.MessageIcon.Warning,
+                    8000,
+                )
+        elif not connected:
+            low_battery_tracker.reset()
+
+        if cfg_settings.enabled and connected and 0 <= level <= 100:
+            icon = tray_renderer.get_icon(
+                level=level,
+                charging=charging,
+                connected=connected,
+                taskbar_theme=current_taskbar_theme["value"],
+                settings=cfg_settings,
+            )
+            tray.setIcon(icon)
+            if sys.platform == "darwin":
+                mac_pm, is_template = tray_renderer.render_macos_pixmap(
+                    level=level,
+                    charging=charging,
+                    connected=connected,
+                    settings=cfg_settings,
+                )
+                _update_native_macos_status_item(mac_pm, tooltip, is_template)
+        else:
+            tray.setIcon(default_tray_icon)
+            if sys.platform == "darwin":
+                tray_svg = os.path.join(ROOT, "images", "icons", "mouse-simple.svg")
+                default_pm = _render_svg_pixmap(tray_svg, _qcolor_white(), 22)
+                _update_native_macos_status_item(default_pm, tooltip, True)
+
+    def _on_taskbar_theme_changed(new_theme):
+        current_taskbar_theme["value"] = new_theme
+        _refresh_tray_battery()
+
     def _update_tray_texts():
         """Refresh tray menu labels after a language change."""
+        refresh_battery_action.setText(locale_mgr.tr("tray.refresh_battery"))
+        battery_menu.setTitle(locale_mgr.tr("tray.battery_menu"))
+        battery_enabled_action.setText(locale_mgr.tr("tray.battery_enabled"))
+        for style_key, act in style_actions.items():
+            act.setText(locale_mgr.tr(_style_label_keys[style_key]))
+        for mode_key, act in color_actions.items():
+            act.setText(locale_mgr.tr(_color_label_keys[mode_key]))
+        low_notify_action.setText(locale_mgr.tr("tray.low_battery_notify"))
         open_action.setText(locale_mgr.tr("tray.open_settings"))
         quit_action.setText(locale_mgr.tr("tray.quit"))
         check_updates_action.setText(locale_mgr.tr("tray.check_for_updates"))
@@ -1395,6 +1633,7 @@ def main():
         toggle_action.setText(
             locale_mgr.tr("tray.disable_remapping") if engine.enabled
             else locale_mgr.tr("tray.enable_remapping"))
+        _refresh_tray_battery()
 
     def _save_language():
         """Persist the selected language to config.json."""
@@ -1405,6 +1644,12 @@ def main():
         except Exception as exc:
             print(f"[Mouser] Failed to save language preference: {exc}")
 
+    backend.batteryLevelChanged.connect(_refresh_tray_battery)
+    backend.batteryChargingChanged.connect(_refresh_tray_battery)
+    backend.mouseConnectedChanged.connect(_refresh_tray_battery)
+    backend.deviceInfoChanged.connect(_refresh_tray_battery)
+    backend.settingsChanged.connect(_refresh_tray_battery)
+    theme_bridge.themeChanged.connect(_on_taskbar_theme_changed)
     locale_mgr.languageChanged.connect(_update_tray_texts)
     locale_mgr.languageChanged.connect(_save_language)
 
@@ -1436,6 +1681,9 @@ def main():
         if native_tray is not None:
             tray.setVisible(False)
 
+    _refresh_tray_battery()
+    theme_watcher.start()
+
     if launch_hidden and QSystemTrayIcon.isSystemTrayAvailable():
         _schedule_tray_minimized_notice(tray, locale_mgr)
 
@@ -1443,6 +1691,7 @@ def main():
     try:
         sys.exit(app.exec())
     finally:
+        theme_watcher.stop()
         engine.stop()
         print("[Mouser] Shut down cleanly")
 

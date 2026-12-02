@@ -1623,5 +1623,43 @@ class BackendListPropertyMemoizationTests(unittest.TestCase):
         self.assertIs(backend.knownApps, first)
 
 
+@unittest.skipIf(Backend is None, "PySide6 not installed in test environment")
+class TrayBatteryBackendTests(unittest.TestCase):
+    def _build(self, engine=None):
+        loaded = copy.deepcopy(DEFAULT_CONFIG)
+        with (
+            patch("ui.backend.load_config", return_value=loaded),
+            patch("ui.backend.save_config"),
+            patch("ui.backend.supports_login_startup", return_value=False),
+        ):
+            return Backend(engine=engine)
+
+    def test_tray_battery_defaults_and_setters(self):
+        engine = _FakeEngine()
+        engine.set_tray_battery_visible = unittest.mock.Mock()
+        engine.request_battery_refresh = unittest.mock.Mock(return_value=True)
+        backend = self._build(engine=engine)
+
+        self.assertTrue(backend.trayBatteryEnabled)
+        self.assertEqual(backend.trayBatteryStyle, "number")
+        self.assertEqual(backend.trayBatteryColorMode, "system")
+        self.assertEqual(backend.trayBatteryLowThreshold, 15)
+
+        backend.setTrayBatteryStyle("ring")
+        self.assertEqual(backend.trayBatteryStyle, "ring")
+        backend.setTrayBatteryColorMode("custom")
+        self.assertEqual(backend.trayBatteryColorMode, "custom")
+        backend.setTrayBatteryCustomColor("00d26a")
+        self.assertEqual(backend.trayBatteryCustomColor, "#00D26A")
+        backend.setTrayBatteryLowThreshold(80)
+        self.assertEqual(backend.trayBatteryLowThreshold, 50)
+        backend.setTrayBatteryEnabled(False)
+        self.assertFalse(backend.trayBatteryEnabled)
+        engine.set_tray_battery_visible.assert_called_with(False)
+
+        backend.refreshBattery()
+        engine.request_battery_refresh.assert_called_once_with()
+
+
 if __name__ == "__main__":
     unittest.main()

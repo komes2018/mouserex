@@ -53,6 +53,18 @@ Item {
         { label: s["scroll.light"],  value: "light"  },
         { label: s["scroll.dark"],   value: "dark"   }
     ]
+    readonly property var trayBatteryStyleOptions: [
+        { label: s["tray.style_number"],             value: "number" },
+        { label: s["tray.style_ring"],               value: "ring" },
+        { label: s["tray.style_battery_horizontal"], value: "battery_horizontal" },
+        { label: s["tray.style_battery_vertical"],   value: "battery_vertical" },
+        { label: s["tray.style_custom"],             value: "custom" }
+    ]
+    readonly property var trayBatteryColorOptions: [
+        { label: s["tray.color_system"], value: "system" },
+        { label: s["tray.color_status"], value: "status" },
+        { label: s["tray.color_custom"], value: "custom" }
+    ]
     readonly property var allDpiPresets: [400, 800, 1000, 1600, 2400, 4000, 6000, 8000]
     readonly property var dpiPresets: {
         var presets = []
@@ -1021,8 +1033,493 @@ Item {
 
             Item {
                 width: 1
-                height: backend.supportsStartAtLogin ? 16 : 0
+                height: 16
             }
+
+            // ── Taskbar Battery ───────────────────────────────────
+            Rectangle {
+                width: parent.width - 72
+                anchors.horizontalCenter: parent.horizontalCenter
+                height: trayBatteryContent.implicitHeight + 40
+                radius: Theme.radius
+                color: scrollPage.theme.bgCard
+                border.width: 1
+                border.color: scrollPage.theme.border
+
+                Column {
+                    id: trayBatteryContent
+                    anchors {
+                        left: parent.left
+                        right: parent.right
+                        top: parent.top
+                        margins: 20
+                    }
+                    spacing: 12
+
+                    Text {
+                        text: s["scroll.tray_battery"]
+                        font {
+                            family: uiState.fontFamily
+                            pixelSize: 16
+                            bold: true
+                        }
+                        color: scrollPage.theme.textPrimary
+                    }
+
+                    Text {
+                        text: s["scroll.tray_battery_desc"]
+                        font {
+                            family: uiState.fontFamily
+                            pixelSize: 12
+                        }
+                        color: scrollPage.theme.textSecondary
+                        wrapMode: Text.WordWrap
+                        width: parent.width
+                    }
+
+                    Rectangle {
+                        width: parent.width
+                        height: 52
+                        radius: 10
+                        color: scrollPage.theme.bgSubtle
+
+                        RowLayout {
+                            anchors {
+                                fill: parent
+                                leftMargin: 16
+                                rightMargin: 16
+                            }
+
+                            Text {
+                                text: s["scroll.tray_battery_enabled"]
+                                font {
+                                    family: uiState.fontFamily
+                                    pixelSize: 13
+                                }
+                                color: scrollPage.theme.textPrimary
+                                Layout.fillWidth: true
+                            }
+
+                            Switch {
+                                id: trayBatteryEnabledSwitch
+                                checked: backend.trayBatteryEnabled
+                                focusPolicy: Qt.StrongFocus
+                                Material.accent: scrollPage.theme.accent
+                                Accessible.name: s["scroll.tray_battery_enabled"]
+                                onClicked: backend.setTrayBatteryEnabled(checked)
+                            }
+                        }
+                    }
+
+                    Column {
+                        visible: backend.trayBatteryEnabled
+                        width: parent.width
+                        spacing: 12
+
+                        Column {
+                            width: parent.width
+                            spacing: 8
+
+                            Text {
+                                text: s["scroll.tray_battery_style"]
+                                font {
+                                    family: uiState.fontFamily
+                                    pixelSize: 12
+                                    bold: true
+                                }
+                                color: scrollPage.theme.textDim
+                            }
+
+                            Flow {
+                                width: parent.width
+                                spacing: 8
+
+                                Repeater {
+                                    model: scrollPage.trayBatteryStyleOptions
+
+                                    delegate: Rectangle {
+                                        required property var modelData
+                                        width: Math.max(88, styleOptText.implicitWidth + 24)
+                                        height: 36
+                                        radius: 10
+                                        color: backend.trayBatteryStyle === modelData.value
+                                               ? scrollPage.theme.accent
+                                               : styleOptMouse.containsMouse
+                                                 ? scrollPage.theme.bgCardHover
+                                                 : scrollPage.theme.bgSubtle
+                                        border.width: 1
+                                        border.color: backend.trayBatteryStyle === modelData.value
+                                                      ? scrollPage.theme.accent
+                                                      : scrollPage.theme.border
+
+                                        Accessible.role: Accessible.Button
+                                        Accessible.name: modelData.label
+
+                                        Behavior on color { ColorAnimation { duration: 120 } }
+
+                                        Text {
+                                            id: styleOptText
+                                            anchors.centerIn: parent
+                                            text: modelData.label
+                                            font {
+                                                family: uiState.fontFamily
+                                                pixelSize: 12
+                                                bold: backend.trayBatteryStyle === modelData.value
+                                            }
+                                            color: backend.trayBatteryStyle === modelData.value
+                                                   ? scrollPage.theme.bgSidebar
+                                                   : scrollPage.theme.textPrimary
+                                        }
+
+                                        MouseArea {
+                                            id: styleOptMouse
+                                            anchors.fill: parent
+                                            hoverEnabled: true
+                                            cursorShape: Qt.PointingHandCursor
+                                            onClicked: backend.setTrayBatteryStyle(modelData.value)
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
+                        Column {
+                            width: parent.width
+                            spacing: 8
+
+                            Text {
+                                text: s["scroll.tray_battery_color_mode"]
+                                font {
+                                    family: uiState.fontFamily
+                                    pixelSize: 12
+                                    bold: true
+                                }
+                                color: scrollPage.theme.textDim
+                            }
+
+                            Flow {
+                                width: parent.width
+                                spacing: 8
+
+                                Repeater {
+                                    model: scrollPage.trayBatteryColorOptions
+
+                                    delegate: Rectangle {
+                                        required property var modelData
+                                        width: Math.max(96, colorOptText.implicitWidth + 24)
+                                        height: 36
+                                        radius: 10
+                                        color: backend.trayBatteryColorMode === modelData.value
+                                               ? scrollPage.theme.accent
+                                               : colorOptMouse.containsMouse
+                                                 ? scrollPage.theme.bgCardHover
+                                                 : scrollPage.theme.bgSubtle
+                                        border.width: 1
+                                        border.color: backend.trayBatteryColorMode === modelData.value
+                                                      ? scrollPage.theme.accent
+                                                      : scrollPage.theme.border
+
+                                        Accessible.role: Accessible.Button
+                                        Accessible.name: modelData.label
+
+                                        Behavior on color { ColorAnimation { duration: 120 } }
+
+                                        Text {
+                                            id: colorOptText
+                                            anchors.centerIn: parent
+                                            text: modelData.label
+                                            font {
+                                                family: uiState.fontFamily
+                                                pixelSize: 12
+                                                bold: backend.trayBatteryColorMode === modelData.value
+                                            }
+                                            color: backend.trayBatteryColorMode === modelData.value
+                                                   ? scrollPage.theme.bgSidebar
+                                                   : scrollPage.theme.textPrimary
+                                        }
+
+                                        MouseArea {
+                                            id: colorOptMouse
+                                            anchors.fill: parent
+                                            hoverEnabled: true
+                                            cursorShape: Qt.PointingHandCursor
+                                            onClicked: backend.setTrayBatteryColorMode(modelData.value)
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
+                        Rectangle {
+                            visible: backend.trayBatteryStyle === "number"
+                            width: parent.width
+                            height: 54
+                            radius: 10
+                            color: scrollPage.theme.bgSubtle
+
+                            RowLayout {
+                                anchors {
+                                    fill: parent
+                                    leftMargin: 16
+                                    rightMargin: 16
+                                }
+                                spacing: 12
+
+                                Text {
+                                    text: s["scroll.tray_battery_font"]
+                                    font {
+                                        family: uiState.fontFamily
+                                        pixelSize: 13
+                                    }
+                                    color: scrollPage.theme.textPrimary
+                                    Layout.fillWidth: true
+                                }
+
+                                TextField {
+                                    id: trayBatteryFontField
+                                    Layout.preferredWidth: 200
+                                    text: backend.trayBatteryFont
+                                    placeholderText: s["scroll.tray_battery_font_placeholder"]
+                                    font {
+                                        family: uiState.fontFamily
+                                        pixelSize: 12
+                                    }
+                                    selectByMouse: true
+                                    Material.accent: scrollPage.theme.accent
+                                    Accessible.name: s["scroll.tray_battery_font"]
+                                    onEditingFinished: backend.setTrayBatteryFont(text)
+                                }
+                            }
+                        }
+
+                        Rectangle {
+                            visible: backend.trayBatteryColorMode === "custom"
+                            width: parent.width
+                            height: 54
+                            radius: 10
+                            color: scrollPage.theme.bgSubtle
+
+                            RowLayout {
+                                anchors {
+                                    fill: parent
+                                    leftMargin: 16
+                                    rightMargin: 16
+                                }
+                                spacing: 12
+
+                                Text {
+                                    text: s["scroll.tray_battery_custom_color"]
+                                    font {
+                                        family: uiState.fontFamily
+                                        pixelSize: 13
+                                    }
+                                    color: scrollPage.theme.textPrimary
+                                    Layout.fillWidth: true
+                                }
+
+                                TextField {
+                                    id: trayBatteryColorField
+                                    Layout.preferredWidth: 160
+                                    text: backend.trayBatteryCustomColor
+                                    placeholderText: s["scroll.tray_battery_custom_color_placeholder"]
+                                    font {
+                                        family: uiState.fontFamily
+                                        pixelSize: 12
+                                    }
+                                    selectByMouse: true
+                                    Material.accent: scrollPage.theme.accent
+                                    Accessible.name: s["scroll.tray_battery_custom_color"]
+                                    onEditingFinished: backend.setTrayBatteryCustomColor(text)
+                                }
+                            }
+                        }
+
+                        Rectangle {
+                            visible: backend.trayBatteryStyle === "custom"
+                            width: parent.width
+                            height: customDirHintText.implicitHeight + 20
+                            radius: 10
+                            color: scrollPage.theme.bgSubtle
+
+                            Text {
+                                id: customDirHintText
+                                anchors {
+                                    left: parent.left
+                                    right: parent.right
+                                    verticalCenter: parent.verticalCenter
+                                    margins: 14
+                                }
+                                text: s["scroll.tray_battery_custom_dir_hint"].replace(
+                                    "%1",
+                                    backend.trayBatteryCustomDir !== ""
+                                    ? backend.trayBatteryCustomDir
+                                    : backend.trayBatteryDefaultCustomDir
+                                )
+                                font {
+                                    family: uiState.fontFamily
+                                    pixelSize: 11
+                                }
+                                color: scrollPage.theme.textSecondary
+                                wrapMode: Text.WrapAnywhere
+                            }
+                        }
+
+                        Rectangle {
+                            width: parent.width
+                            height: 52
+                            radius: 10
+                            color: scrollPage.theme.bgSubtle
+
+                            RowLayout {
+                                anchors {
+                                    fill: parent
+                                    leftMargin: 16
+                                    rightMargin: 16
+                                }
+
+                                Text {
+                                    text: s["scroll.tray_battery_show_charging"]
+                                    font {
+                                        family: uiState.fontFamily
+                                        pixelSize: 13
+                                    }
+                                    color: scrollPage.theme.textPrimary
+                                    Layout.fillWidth: true
+                                }
+
+                                Switch {
+                                    id: trayBatteryShowChargingSwitch
+                                    checked: backend.trayBatteryShowCharging
+                                    focusPolicy: Qt.StrongFocus
+                                    Material.accent: scrollPage.theme.accent
+                                    Accessible.name: s["scroll.tray_battery_show_charging"]
+                                    onClicked: backend.setTrayBatteryShowCharging(checked)
+                                }
+                            }
+                        }
+
+                        Rectangle {
+                            width: parent.width
+                            height: 52
+                            radius: 10
+                            color: scrollPage.theme.bgSubtle
+
+                            RowLayout {
+                                anchors {
+                                    fill: parent
+                                    leftMargin: 16
+                                    rightMargin: 16
+                                }
+
+                                Text {
+                                    text: s["scroll.tray_battery_low_notify"]
+                                    font {
+                                        family: uiState.fontFamily
+                                        pixelSize: 13
+                                    }
+                                    color: scrollPage.theme.textPrimary
+                                    Layout.fillWidth: true
+                                }
+
+                                Switch {
+                                    id: trayBatteryLowNotifySwitch
+                                    checked: backend.trayBatteryLowNotify
+                                    focusPolicy: Qt.StrongFocus
+                                    Material.accent: scrollPage.theme.accent
+                                    Accessible.name: s["scroll.tray_battery_low_notify"]
+                                    onClicked: backend.setTrayBatteryLowNotify(checked)
+                                }
+                            }
+                        }
+
+                        Rectangle {
+                            visible: backend.trayBatteryLowNotify
+                            width: parent.width
+                            height: 76
+                            radius: 10
+                            color: scrollPage.theme.bgSubtle
+
+                            Column {
+                                anchors {
+                                    fill: parent
+                                    leftMargin: 16
+                                    rightMargin: 16
+                                    topMargin: 10
+                                    bottomMargin: 10
+                                }
+                                spacing: 6
+
+                                Text {
+                                    text: s["scroll.tray_battery_low_threshold"]
+                                    font {
+                                        family: uiState.fontFamily
+                                        pixelSize: 12
+                                        bold: true
+                                    }
+                                    color: scrollPage.theme.textDim
+                                }
+
+                                RowLayout {
+                                    width: parent.width
+                                    spacing: 8
+
+                                    Text {
+                                        text: "5%"
+                                        font { family: uiState.fontFamily; pixelSize: 11 }
+                                        color: scrollPage.theme.textDim
+                                    }
+
+                                    WheelSafeSlider {
+                                        id: trayBatteryLowThresholdSlider
+                                        Layout.fillWidth: true
+                                        from: 5
+                                        to: 50
+                                        stepSize: 5
+                                        value: backend.trayBatteryLowThreshold
+                                        accentColor: scrollPage.theme.accent
+                                        accentDimColor: scrollPage.theme.accentDim
+                                        trackColor: scrollPage.theme.border
+                                        Accessible.name: s["scroll.tray_battery_low_threshold"]
+
+                                        onMoved: {
+                                            var pct = Math.round(value)
+                                            trayBatteryLowThresholdLabel.text = pct + "%"
+                                            backend.setTrayBatteryLowThreshold(pct)
+                                        }
+                                    }
+
+                                    Text {
+                                        text: "50%"
+                                        font { family: uiState.fontFamily; pixelSize: 11 }
+                                        color: scrollPage.theme.textDim
+                                    }
+
+                                    Rectangle {
+                                        Layout.preferredWidth: 60
+                                        Layout.preferredHeight: 32
+                                        radius: 8
+                                        color: scrollPage.theme.accentDim
+
+                                        Text {
+                                            id: trayBatteryLowThresholdLabel
+                                            anchors.centerIn: parent
+                                            text: backend.trayBatteryLowThreshold + "%"
+                                            font {
+                                                family: uiState.fontFamily
+                                                pixelSize: 13
+                                                bold: true
+                                            }
+                                            color: scrollPage.theme.accent
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            Item { width: 1; height: 16 }
 
             // ── Screenshots ───────────────────────────────────────
             Rectangle {
@@ -1399,6 +1896,19 @@ Item {
                 startMinimizedSwitch.checked = backend.startMinimized
             }
             checkUpdatesSwitch.checked = backend.checkForUpdates
+            trayBatteryEnabledSwitch.checked = backend.trayBatteryEnabled
+            trayBatteryShowChargingSwitch.checked = backend.trayBatteryShowCharging
+            trayBatteryLowNotifySwitch.checked = backend.trayBatteryLowNotify
+            if (!trayBatteryLowThresholdSlider.pressed) {
+                trayBatteryLowThresholdSlider.value = backend.trayBatteryLowThreshold
+                trayBatteryLowThresholdLabel.text = backend.trayBatteryLowThreshold + "%"
+            }
+            if (!trayBatteryFontField.activeFocus) {
+                trayBatteryFontField.text = backend.trayBatteryFont
+            }
+            if (!trayBatteryColorField.activeFocus) {
+                trayBatteryColorField.text = backend.trayBatteryCustomColor
+            }
             vscrollSwitch.checked = backend.invertVScroll
             hscrollSwitch.checked = backend.invertHScroll
             ignoreTrackpadSwitch.checked = backend.ignoreTrackpad

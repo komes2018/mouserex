@@ -160,6 +160,88 @@ def coerce_wheel_divert_setting(value: object) -> str:
         print(f"[Config] wheel_divert={key!s} is not valid; using {WHEEL_DIVERT_DEFAULT!r}")
     return WHEEL_DIVERT_DEFAULT
 
+
+TRAY_BATTERY_STYLES = (
+    "number",
+    "ring",
+    "battery_horizontal",
+    "battery_vertical",
+    "custom",
+)
+TRAY_BATTERY_STYLE_DEFAULT = "number"
+TRAY_BATTERY_COLOR_MODES = ("system", "status", "custom")
+TRAY_BATTERY_COLOR_MODE_DEFAULT = "system"
+TRAY_BATTERY_LOW_THRESHOLD_MIN = 5
+TRAY_BATTERY_LOW_THRESHOLD_MAX = 50
+TRAY_BATTERY_LOW_THRESHOLD_DEFAULT = 15
+
+
+def coerce_tray_battery_style(value: object) -> str:
+    """Normalize a tray battery icon style to a supported value."""
+    if isinstance(value, str):
+        normalized = value.strip().lower()
+        if normalized in TRAY_BATTERY_STYLES:
+            return normalized
+    return TRAY_BATTERY_STYLE_DEFAULT
+
+
+def coerce_tray_battery_color_mode(value: object) -> str:
+    """Normalize a tray battery color mode to a supported value."""
+    if isinstance(value, str):
+        normalized = value.strip().lower()
+        if normalized in TRAY_BATTERY_COLOR_MODES:
+            return normalized
+    return TRAY_BATTERY_COLOR_MODE_DEFAULT
+
+
+def coerce_tray_battery_low_threshold(value: object) -> int:
+    """Clamp the low-battery alert threshold to [5, 50]."""
+    if isinstance(value, bool):
+        return TRAY_BATTERY_LOW_THRESHOLD_DEFAULT
+    try:
+        parsed = int(value)
+    except (TypeError, ValueError):
+        return TRAY_BATTERY_LOW_THRESHOLD_DEFAULT
+    return max(
+        TRAY_BATTERY_LOW_THRESHOLD_MIN,
+        min(TRAY_BATTERY_LOW_THRESHOLD_MAX, parsed),
+    )
+
+
+def _coerce_tray_battery_settings(settings: dict) -> None:
+    """Seed and sanitize tray battery fields inside a settings dict."""
+    if not isinstance(settings, dict):
+        return
+    settings.setdefault("tray_battery_enabled", True)
+    settings.setdefault("tray_battery_style", TRAY_BATTERY_STYLE_DEFAULT)
+    settings.setdefault("tray_battery_color_mode", TRAY_BATTERY_COLOR_MODE_DEFAULT)
+    settings.setdefault("tray_battery_font", "Arial")
+    settings.setdefault("tray_battery_custom_color", "")
+    settings.setdefault("tray_battery_ring_bg_color", "")
+    settings.setdefault("tray_battery_low_threshold", TRAY_BATTERY_LOW_THRESHOLD_DEFAULT)
+    settings.setdefault("tray_battery_low_notify", True)
+    settings.setdefault("tray_battery_show_charging", True)
+    settings.setdefault("tray_battery_custom_dir", "")
+
+    settings["tray_battery_enabled"] = bool(settings["tray_battery_enabled"])
+    settings["tray_battery_style"] = coerce_tray_battery_style(settings["tray_battery_style"])
+    settings["tray_battery_color_mode"] = coerce_tray_battery_color_mode(
+        settings["tray_battery_color_mode"]
+    )
+    if not isinstance(settings["tray_battery_font"], str):
+        settings["tray_battery_font"] = "Arial"
+    if not isinstance(settings["tray_battery_custom_color"], str):
+        settings["tray_battery_custom_color"] = ""
+    if not isinstance(settings["tray_battery_ring_bg_color"], str):
+        settings["tray_battery_ring_bg_color"] = ""
+    settings["tray_battery_low_threshold"] = coerce_tray_battery_low_threshold(
+        settings["tray_battery_low_threshold"]
+    )
+    settings["tray_battery_low_notify"] = bool(settings["tray_battery_low_notify"])
+    settings["tray_battery_show_charging"] = bool(settings["tray_battery_show_charging"])
+    if not isinstance(settings["tray_battery_custom_dir"], str):
+        settings["tray_battery_custom_dir"] = ""
+
 PROFILE_BUTTON_NAMES = {
     **BUTTON_NAMES,
     "gesture_left":       "Gesture swipe left",
@@ -297,6 +379,16 @@ DEFAULT_CONFIG = {
         "actions_ring_hover_haptic": True,
         "actions_ring_use_global": True,
         "actions_ring_slots": _default_actions_ring_slots(),
+        "tray_battery_enabled": True,
+        "tray_battery_style": TRAY_BATTERY_STYLE_DEFAULT,
+        "tray_battery_color_mode": TRAY_BATTERY_COLOR_MODE_DEFAULT,
+        "tray_battery_font": "Arial",
+        "tray_battery_custom_color": "",
+        "tray_battery_ring_bg_color": "",
+        "tray_battery_low_threshold": TRAY_BATTERY_LOW_THRESHOLD_DEFAULT,
+        "tray_battery_low_notify": True,
+        "tray_battery_show_charging": True,
+        "tray_battery_custom_dir": "",
     },
 }
 
@@ -355,6 +447,7 @@ def load_config():
             cfg = _migrate(cfg)
             cfg = _merge_defaults(cfg, DEFAULT_CONFIG)
             cfg = _validate_types(cfg, DEFAULT_CONFIG)
+            _coerce_tray_battery_settings(cfg.setdefault("settings", {}))
             return cfg
         except Exception as e:
             print(f"[Config] Error loading config: {e}")
@@ -743,6 +836,7 @@ def _migrate(cfg):
     cfg["settings"]["wheel_divert"] = coerce_wheel_divert_setting(
         cfg["settings"].get("wheel_divert", WHEEL_DIVERT_DEFAULT)
     )
+    _coerce_tray_battery_settings(cfg["settings"])
 
     # Always migrate old wmplayer.exe → Microsoft.Media.Player.exe in profile apps
     for pdata in cfg.get("profiles", {}).values():

@@ -18,11 +18,13 @@ from PySide6.QtCore import QCoreApplication, QMetaObject, QObject, Property, QTi
 
 from core.accessibility import is_process_trusted
 from core.config import (
-    BUTTON_NAMES, load_config, save_config, get_active_mappings,
+    BUTTON_NAMES, CONFIG_DIR, load_config, save_config, get_active_mappings,
     PROFILE_BUTTON_NAMES, set_mapping, create_profile, delete_profile,
     get_icon_for_exe, HAPTIC_ELIGIBLE_ACTIONS, set_action_haptic,
     set_button_haptic,
     GESTURE_SWIPE_ACTION, SWIPE_CAPABLE_BUTTONS, GESTURE_SWIPE_DIRECTIONS,
+    coerce_tray_battery_color_mode, coerce_tray_battery_low_threshold,
+    coerce_tray_battery_style,
 )
 from core import app_catalog
 from core.device_layouts import get_device_layout, get_manual_layout_choices
@@ -75,6 +77,7 @@ from core.update_installer import (
 )
 from core.version import APP_VERSION
 from ui.screenshot_common import screenshot_file_path, screenshot_file_paths, screenshots_dir
+from ui.tray_battery import TrayBatterySettings, normalize_hex_color
 
 
 def _action_label(action_id):
@@ -865,6 +868,53 @@ class Backend(QObject):
     @Property(bool, notify=settingsChanged)
     def checkForUpdates(self):
         return bool(self._cfg.get("settings", {}).get("check_for_updates", True))
+
+    def _tray_battery_settings(self):
+        return TrayBatterySettings.from_settings(self._cfg.get("settings", {}))
+
+    @Property(bool, notify=settingsChanged)
+    def trayBatteryEnabled(self):
+        return self._tray_battery_settings().enabled
+
+    @Property(str, notify=settingsChanged)
+    def trayBatteryStyle(self):
+        return self._tray_battery_settings().style
+
+    @Property(str, notify=settingsChanged)
+    def trayBatteryColorMode(self):
+        return self._tray_battery_settings().color_mode
+
+    @Property(str, notify=settingsChanged)
+    def trayBatteryFont(self):
+        return self._tray_battery_settings().font_name
+
+    @Property(str, notify=settingsChanged)
+    def trayBatteryCustomColor(self):
+        return self._tray_battery_settings().custom_color
+
+    @Property(str, notify=settingsChanged)
+    def trayBatteryRingBgColor(self):
+        return self._tray_battery_settings().ring_bg_color
+
+    @Property(int, notify=settingsChanged)
+    def trayBatteryLowThreshold(self):
+        return self._tray_battery_settings().low_threshold
+
+    @Property(bool, notify=settingsChanged)
+    def trayBatteryLowNotify(self):
+        return self._tray_battery_settings().low_notify
+
+    @Property(bool, notify=settingsChanged)
+    def trayBatteryShowCharging(self):
+        return self._tray_battery_settings().show_charging
+
+    @Property(str, notify=settingsChanged)
+    def trayBatteryCustomDir(self):
+        return self._tray_battery_settings().custom_dir
+
+    @Property(str, constant=True)
+    def trayBatteryDefaultCustomDir(self):
+        return TrayBatterySettings.default_custom_icons_dir(CONFIG_DIR)
 
     @Property(str, notify=settingsChanged)
     def screenshotDirectory(self):
@@ -1849,6 +1899,70 @@ class Backend(QObject):
         self._cfg.setdefault("settings", {})["appearance_mode"] = normalized
         save_config(self._cfg)
         self.settingsChanged.emit()
+
+    def _set_tray_battery_setting(self, key, value):
+        settings = self._cfg.setdefault("settings", {})
+        if settings.get(key) == value:
+            return False
+        settings[key] = value
+        save_config(self._cfg)
+        self.settingsChanged.emit()
+        return True
+
+    @Slot(bool)
+    def setTrayBatteryEnabled(self, value):
+        enabled = bool(value)
+        if self._set_tray_battery_setting("tray_battery_enabled", enabled):
+            if self._engine and hasattr(self._engine, "set_tray_battery_visible"):
+                self._engine.set_tray_battery_visible(enabled)
+
+    @Slot(str)
+    def setTrayBatteryStyle(self, value):
+        style = coerce_tray_battery_style(value)
+        self._set_tray_battery_setting("tray_battery_style", style)
+
+    @Slot(str)
+    def setTrayBatteryColorMode(self, value):
+        mode = coerce_tray_battery_color_mode(value)
+        self._set_tray_battery_setting("tray_battery_color_mode", mode)
+
+    @Slot(str)
+    def setTrayBatteryFont(self, value):
+        font_name = value.strip() if isinstance(value, str) and value.strip() else "Arial"
+        self._set_tray_battery_setting("tray_battery_font", font_name)
+
+    @Slot(str)
+    def setTrayBatteryCustomColor(self, value):
+        color = normalize_hex_color(value)
+        self._set_tray_battery_setting("tray_battery_custom_color", color)
+
+    @Slot(str)
+    def setTrayBatteryRingBgColor(self, value):
+        color = normalize_hex_color(value)
+        self._set_tray_battery_setting("tray_battery_ring_bg_color", color)
+
+    @Slot(int)
+    def setTrayBatteryLowThreshold(self, value):
+        threshold = coerce_tray_battery_low_threshold(value)
+        self._set_tray_battery_setting("tray_battery_low_threshold", threshold)
+
+    @Slot(bool)
+    def setTrayBatteryLowNotify(self, value):
+        self._set_tray_battery_setting("tray_battery_low_notify", bool(value))
+
+    @Slot(bool)
+    def setTrayBatteryShowCharging(self, value):
+        self._set_tray_battery_setting("tray_battery_show_charging", bool(value))
+
+    @Slot(str)
+    def setTrayBatteryCustomDir(self, value):
+        custom_dir = value.strip() if isinstance(value, str) else ""
+        self._set_tray_battery_setting("tray_battery_custom_dir", custom_dir)
+
+    @Slot()
+    def refreshBattery(self):
+        if self._engine and hasattr(self._engine, "request_battery_refresh"):
+            self._engine.request_battery_refresh()
 
     @Slot(bool)
     def setDebugMode(self, value):
